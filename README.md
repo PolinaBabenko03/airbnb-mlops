@@ -38,19 +38,31 @@
 ```text
 airbnb-mlops/
 ├── notebooks/
-│   ├── 01_training.ipynb
-│   └── 02_pipeline.ipynb
+│   ├── 01_training.ipynb     # анализ данных и обучение моделей
+│   └── 02_pipeline.ipynb     # создание и сохранение pipeline
 ├── src/
 │   ├── __init__.py
-│   └── train.py
-├── .dockerignore
-├── .env.example
-├── .gitignore
-├── Dockerfile.train
-├── compose.yaml
-├── requirements.txt
-└── README.md
+│   ├── train.py              # загрузка данных и обучение модели
+│   └── api.py                # REST API для получения предсказаний
+├── artifacts/
+│   └── model.pkl             # сохраненный обученный pipeline
+├── .env                      # переменные окружения и доступ к S3
+├── .env.example              # пример переменных окружения
+├── .gitignore                # исключения для Git
+├── .dockerignore             # исключения для Docker
+├── Dockerfile.train          # образ для обучения модели
+├── Dockerfile.api            # образ для запуска API
+├── compose.yaml              # конфигурация Docker Compose
+├── requirements.txt          # зависимости проекта
+└── README.md                 # описание проекта
 ```
+
+Файл `.env` и директория `artifacts/` не загружаются
+в GitHub. Файл `.env` создается на основе `.env.example`,
+а `model.pkl` формируется в процессе обучения модели
+
+При запуске через Docker Compose обученная модель
+сохраняется в общем Docker volume `model_data`
 
 ## Подготовка окружения
 
@@ -190,3 +202,85 @@ docker compose run --rm --no-deps train ls -lh /app/artifacts
 Полученные метрики совпадают с результатами обучения в ноутбуках при округлении до трех знаков после запятой
 
 Контейнер успешно завершил работу с кодом 0, обученная модель размером 49 МБ сохранена в Docker volume
+
+
+## Docker API
+
+Для получения предсказаний стоимости жилья реализован REST API на основе FastAPI.
+
+Проект содержит два Docker-сервиса:
+
+- `train` — загрузка данных из S3, обучение модели, расчёт метрик и сохранение Pipeline в файл `model.pkl`;
+- `api` — загрузка обученного Pipeline и получение предсказаний на основе входных данных.
+
+Для передачи модели между контейнерами используется общий Docker volume `model_data`. Сервис `api` запускается только после успешного завершения сервиса `train`. Модель загружается один раз при запуске API.
+
+### Запуск
+
+```bash
+docker compose up --build
+```
+
+### Проверка состояния контейнеров
+
+```bash
+docker compose ps -a
+```
+
+После обучения контейнер `train` завершается с кодом 0, а контейнер `api` продолжает работать на порту 8000.
+
+### Методы API
+
+| Метод | Эндпоинт | Описание |
+|---|---|---|
+| GET | /health | Проверка доступности API |
+| POST | /predict | Получение предсказания стоимости жилья |
+
+### Проверка доступности API
+
+```bash
+curl http://localhost:8000/health
+```
+
+Ответ:
+
+```json
+{"status":"ok"}
+```
+
+### Пример получения предсказания
+
+```bash
+curl -X POST http://localhost:8000/predict \
+  -H "Content-Type: application/json" \
+  -d '{
+    "latitude": 40.73,
+    "longitude": -73.99,
+    "accommodates": 2,
+    "bathrooms": 1,
+    "bedrooms": 1,
+    "beds": 1,
+    "minimum_nights": 2,
+    "neighbourhood_cleansed": "Chelsea",
+    "property_type": "Entire rental unit",
+    "room_type": "Entire home/apt"
+  }'
+```
+
+Ответ:
+
+```json
+{"predicted_price":126.21869999999997}
+```
+
+API поддерживает пропущенные значения в отдельных числовых признаках. Их заполнение выполняется внутри обученного Pipeline. При отсутствии обязательных полей API возвращает код ответа HTTP 422
+
+Документация Swagger UI доступна по адресу: http://localhost:8000/docs.
+
+### Остановка контейнеров
+
+```bash
+docker compose down
+```
+
+При остановке контейнеров обученная модель сохраняется в Docker volume
