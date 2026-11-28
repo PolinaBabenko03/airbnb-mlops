@@ -24,9 +24,10 @@ data/
 artifacts/
 
 # MLflow
+mlflow.db
+mlflow.db-*
 mlruns/
 mlartifacts/
-mlflow.db
 
 # Tests
 .pytest_cache/
